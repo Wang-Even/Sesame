@@ -55,13 +55,19 @@ def parse_args():
     parser.add_argument('--experiment', required=True, choices=['baseline', 'smooth', 'fast'])
     parser.add_argument('--seed', required=True, type=int)
     parser.add_argument('--run-dir', required=True, type=Path)
+    parser.add_argument('--periodic-arm', choices=['B', 'D'], help='Phase input or phase input with additive joint reference')
+    parser.add_argument('--reference', type=Path, help='Frozen 8-joint periodic reference JSON')
     parser.add_argument('--device', default='cuda:0')
     parser.add_argument('--smoke', action='store_true')
     parser.add_argument('--num-envs', type=int, default=256)
     parser.add_argument('--iterations', type=int, default=250)
     parser.add_argument('--steps-per-env', type=int, default=32)
     args = parser.parse_args()
-    args.variant = 'motion_' + args.experiment
+    if bool(args.periodic_arm) != bool(args.reference):
+        parser.error('Use --periodic-arm together with --reference')
+    if args.periodic_arm and args.experiment != 'baseline':
+        parser.error('Periodic control requires the common baseline task configuration')
+    args.variant = 'periodic_' + args.periodic_arm if args.periodic_arm else 'motion_' + args.experiment
     args.command_forward_m_s = 0.20 if args.experiment == 'fast' else 0.10
     args.action_rate_penalty_scale = 0.16 if args.experiment == 'smooth' else 0.08
     if not math.isfinite(args.heading_penalty_scale) or args.heading_penalty_scale < 0:
@@ -209,9 +215,21 @@ def main():
             target_heading='World +X for every positive speed in this study')
         write_json(args.run_dir / 'reward_config.json', result['reward_config'])
         wrapper = RslRlVecEnvWrapper(env, clip_actions=1.0)
+        if args.periodic_arm:
+            from sesame_rl.periodic_policy import PeriodicActionMap, PeriodicTrainingEnv
+            reference_copy = args.run_dir / 'periodic_reference.json'
+            shutil.copyfile(args.reference, reference_copy)
+            mapper = PeriodicActionMap.from_file(reference_copy, args.periodic_arm).to(args.device)
+            wrapper = PeriodicTrainingEnv(wrapper, mapper)
+            result['periodic_arm'] = args.periodic_arm
+            result['reference_sha256'] = sha256(reference_copy)
+            result['observation_fields_added'] = ['sin(2*pi*phase)', 'cos(2*pi*phase)']
+            result['action_composition'] = ('clip(reference + raw PPO sample, -1, 1)' if args.periodic_arm == 'D'
+                                            else 'clip(raw PPO sample, -1, 1)')
         obs = wrapper.get_observations()
-        if list(obs['policy'].shape) != [args.num_envs, 36] or wrapper.num_actions != 8:
-            raise RuntimeError('Heading experiment must retain 36 observations and 8 actions')
+        expected_width = 38 if args.periodic_arm else 36
+        if list(obs['policy'].shape) != [args.num_envs, expected_width] or wrapper.num_actions != 8:
+            raise RuntimeError('Unexpected policy observation/action shape')
         if not obs['policy'].is_cuda or not bool(torch.isfinite(obs['policy']).all()):
             raise RuntimeError('Invalid non-CUDA/nonfinite observations')
         initial_domains, initial_validation = domain_readback(env, torch)
@@ -290,8 +308,37 @@ def main():
 
         torch.manual_seed(args.seed)
         torch.cuda.manual_seed_all(args.seed)
+        if args.periodic_arm:
+            # Draw exactly the ordinary PPO initial weights for this seed. New phase
+            # columns start at zero; all other parameters and the exploration RNG match.
+            raw_obs = wrapper.wrapped.get_observations()
+            actor_config = copy.deepcopy(config['policy'])
+            actor_config.pop('class_name')
+            with torch.device(args.device):
+                standard = ActorCritic(raw_obs, config['obs_groups'], wrapper.num_actions, **actor_config)
+            standard_cuda_rng = torch.cuda.get_rng_state()
+            standard_cpu_rng = torch.random.get_rng_state()
         with torch.device(args.device):
             runner = JsonRunner(wrapper, copy.deepcopy(config), log_dir=str(args.run_dir), device=args.device)
+        if args.periodic_arm:
+            digest = hashlib.sha256()
+            standard_weights = dict(standard.named_parameters())
+            with torch.no_grad():
+                for name, param in sorted(runner.alg.policy.named_parameters()):
+                    initial = standard_weights[name]
+                    digest.update(name.encode()); digest.update(str(tuple(initial.shape)).encode())
+                    digest.update(initial.detach().cpu().contiguous().numpy().tobytes())
+                    if initial.shape == param.shape:
+                        param.copy_(initial)
+                    elif initial.shape == (128, 36) and param.shape == (128, 38):
+                        param[:, :36].copy_(initial)
+                        param[:, 36:].zero_()
+                    else:
+                        raise RuntimeError(f'Unexpected periodic initialization shape for {name}')
+            result['common_36d_initial_network_sha256'] = digest.hexdigest()
+            torch.cuda.set_rng_state(standard_cuda_rng)
+            torch.random.set_rng_state(standard_cpu_rng)
+            del standard, standard_weights
         if not all(parameter.is_cuda for parameter in runner.alg.policy.parameters()):
             raise RuntimeError('Policy parameters left CUDA')
         initial_digest = hashlib.sha256()
@@ -308,6 +355,10 @@ def main():
         write_json(args.run_dir / 'initial_condition.json', initial_state)
         result['initial_condition_sha256'] = sha256(args.run_dir / 'initial_condition.json')
         result['sources'] = snapshot_heading_sources(args.run_dir)
+        if args.periodic_arm:
+            source = ROOT / 'sesame_rl/periodic_policy.py'
+            shutil.copyfile(source, args.run_dir / 'sources/sesame_rl/periodic_policy.py')
+            result['sources'].append({'path':'sesame_rl/periodic_policy.py', 'sha256':sha256(source), 'bytes':source.stat().st_size})
         result['gpu'] = torch.cuda.get_device_name(0)
         result['versions'] = {}
         for package in ('torch', 'rsl-rl-lib', 'isaaclab', 'isaaclab-rl', 'isaacsim', 'gymnasium'):
