@@ -2,6 +2,8 @@
 
 Sesame 是一台具有 8 个主动关节的小型四足机器人。本项目在 Isaac 中比较平地直行策略，在 MuJoCo 中研究参考轨迹生成与跟踪。[实验报告（PDF）](reports/course_rerun_20261116/report.pdf) · [训练、评估与模型权重](docs/COURSE_RUN.md) · [项目介绍](INTRODUCTION.md) · [报告 LaTeX 源码包](reports/course_rerun_20261116/sesame_report_latex.zip)
 
+[MuJoCo PPO 速度教师与参考轨迹](docs/MUJOCO_PPO_TEACHER.md)　从速度指令训练 0.1、0.3、0.5 m/s 三档教师，采集 10 秒示范，供跟踪 PPO 和 SuperMimic 使用。
+
 ## 最终训练曲线与视频
 
 ### MuJoCo 四组策略对照

@@ -1,0 +1,15 @@
+{
+  "board": "RL_robot_MG90S_V1.0",
+  "verified": false,
+  "max_step_deg": 12.0,
+  "joints": {
+    "L1": {"direction": -1, "board_at_model_stand_deg":  45.0},
+    "L2": {"direction": -1, "board_at_model_stand_deg": -45.0},
+    "L3": {"direction":  1, "board_at_model_stand_deg":   0.0},
+    "L4": {"direction": -1, "board_at_model_stand_deg":   0.0},
+    "R1": {"direction":  1, "board_at_model_stand_deg":  45.0},
+    "R2": {"direction":  1, "board_at_model_stand_deg": -45.0},
+    "R3": {"direction": -1, "board_at_model_stand_deg":   0.0},
+    "R4": {"direction":  1, "board_at_model_stand_deg":   0.0}
+  }
+}

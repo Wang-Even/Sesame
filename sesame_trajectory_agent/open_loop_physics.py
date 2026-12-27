@@ -16,7 +16,8 @@ import copy
 import mujoco
 import numpy as np
 
-from sesame_research.robot import SOURCE_JOINTS, get_spec
+from sesame_deploy.mujoco_model import simulation_model
+from sesame_research.robot import SOURCE_JOINTS
 
 JOINTS = ("R1", "R3", "R2", "R4", "L1", "L3", "L2", "L4")
 SERIAL_ORDER = ("R1", "R2", "L1", "L2", "R4", "R3", "L3", "L4")
@@ -66,21 +67,9 @@ def make_conditions(n, seed):
 
 @lru_cache(maxsize=1)
 def _template():
-    spec = (
-        get_spec()
-    )  # original URDF with identical collision filtering and visual assets
-    spec.worldbody.add_geom(
-        name="floor",
-        type=mujoco.mjtGeom.mjGEOM_PLANE,
-        size=[0, 0, 0.01],
-        rgba=[0.72, 0.75, 0.78, 1.0],
-    )
-    spec.worldbody.add_light(pos=[0.2, -0.2, 0.55], dir=[-0.25, 0.25, -1.0])
-    model = spec.compile()
-    model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
-    model.opt.timestep = DT
-    model.opt.iterations = 10
-    model.vis.map.znear = 0.005
+    model = simulation_model()
+    if model.opt.timestep != DT:
+        raise ValueError("Unexpected MuJoCo physics step")
     return model
 
 
